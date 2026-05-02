@@ -21,10 +21,11 @@ def run_proposal():
         if result["status"] == "proposed":
             log.info(f"Proposed: {result.get('invention_name', 'unknown')}")
             telegram_bot.notify_proposal_sent()
-            # Darwin ingestion is fire-and-forget; gated on status='proposed'
-            # so the "nothing to propose this week" case doesn't pollute the
-            # graph with non-content. No-op if Darwin env vars are unset.
-            darwin_hook.post_findings("bob-proposals", result["message"])
+            # Darwin gets a substrate-only payload (invention description +
+            # could_become), not the full Telegram message. Build plan and
+            # cost estimate are execution metadata and don't belong in the
+            # ideation graph. Fire-and-forget; no-op if env vars unset.
+            darwin_hook.post_findings("bob-proposals", result.get("darwin_content", ""))
         else:
             log.info("Nothing to propose this week")
 

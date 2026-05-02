@@ -487,7 +487,11 @@ def run_proposal() -> dict:
 
     # Step 8 — Save proposal
     date = datetime.now().strftime("%Y-%m-%d")
-    invention_name = build_plan["invention_name"]
+    # Strip surrounding asterisks/whitespace from the LLM-extracted name.
+    # The model often emits invention_name as `**Name**` markdown-bold and
+    # earlier parsing stripped only the leading `**`, leaving a trailing
+    # artifact like `Name**` that polluted log lines and Telegram headers.
+    invention_name = build_plan["invention_name"].strip("* \t")
     slug = re.sub(r"[^a-z0-9]+", "-", invention_name.lower())[:50].strip("-")
     description = build_plan.get("description", "")
     could_become = build_plan.get("could_become", "")
@@ -511,7 +515,26 @@ def run_proposal() -> dict:
         date=date,
     )
 
-    return {"status": "proposed", "message": message, "invention_name": invention_name}
+    # Build the substrate-only payload for Darwin. We deliberately omit the
+    # build plan and cost estimate — those are execution metadata, not the
+    # ideational content Darwin's ideation loop is trying to find connections
+    # between. Two `## ` sections so Darwin's chunker creates two vertices
+    # (the invention itself and its long-arc vision) — they connect to
+    # different subgraphs. Empty if the LLM produced no description AND no
+    # could_become; darwin_hook.post_findings will silently no-op on empty.
+    darwin_parts = []
+    if description:
+        darwin_parts.append(f"## {invention_name}\n\n{description}")
+    if could_become:
+        darwin_parts.append(f"## Could become\n\n{could_become}")
+    darwin_content = "\n\n".join(darwin_parts)
+
+    return {
+        "status": "proposed",
+        "message": message,
+        "darwin_content": darwin_content,
+        "invention_name": invention_name,
+    }
 
 
 # ── Phase 2: Build from proposal ─────────────────────────────────────────────

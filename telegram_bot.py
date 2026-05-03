@@ -22,7 +22,21 @@ _polling_for_approval = threading.Event()
 
 
 def send_message(text: str):
-    """Send a message to the configured Telegram chat (sync, for scheduler use)."""
+    """Send a message to the configured Telegram chat (sync, for scheduler use).
+
+    Defensive: catches all exceptions internally and logs a warning rather
+    than propagating. Telegram is an opportunistic delivery channel, never
+    a critical-path dependency. A failed send must not block Darwin
+    ingestion or invalidate the on-disk proposal record — same property
+    darwin_hook preserves on its side.
+
+    Generous timeouts (read=30s, connect=10s, write=30s) replace python-
+    telegram-bot's 5s default, which trips on routine network slowness with
+    multi-KB messages. Surfaced 2026-05-02 02:00 when a transient slow
+    patch timed out the proposal send and short-circuited the Darwin hook
+    in scheduler.py — losing both the Telegram delivery and the Darwin
+    ingestion for one weekly proposal.
+    """
     if not TELEGRAM_TOKEN or not TELEGRAM_CHAT_ID:
         log.warning("Telegram not configured, printing to console instead")
         print(text)
@@ -30,18 +44,25 @@ def send_message(text: str):
 
     import asyncio
     from telegram import Bot
+    from telegram.request import HTTPXRequest
 
     async def _send():
-        bot = Bot(token=TELEGRAM_TOKEN)
+        request = HTTPXRequest(
+            read_timeout=30, connect_timeout=10, write_timeout=30
+        )
+        bot = Bot(token=TELEGRAM_TOKEN, request=request)
         for i in range(0, len(text), MAX_MSG_LEN):
             chunk = text[i : i + MAX_MSG_LEN]
             await bot.send_message(chat_id=TELEGRAM_CHAT_ID, text=chunk)
 
     try:
-        loop = asyncio.get_running_loop()
-        loop.create_task(_send())
-    except RuntimeError:
-        asyncio.run(_send())
+        try:
+            loop = asyncio.get_running_loop()
+            loop.create_task(_send())
+        except RuntimeError:
+            asyncio.run(_send())
+    except Exception as exc:
+        log.warning("Telegram send failed (non-fatal): %s", exc)
 
 
 def notify_proposal_sent():
